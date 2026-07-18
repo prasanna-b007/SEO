@@ -1,75 +1,73 @@
-const axios = require("axios");
-const cheerio = require("cheerio");
-const puppeteer = require("puppeteer");
+// Orchestrator that uses smaller crawler/extractor/analyzer modules
+const axiosCrawler = require("./crawler/axiosCrawler");
+const puppeteerCrawler = require("./crawler/puppeteerCrawler");
 
-async function scrapeWithCheerio(url) {
-  const response = await axios.get(url, {
-    headers: {
-      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-    },
-    timeout: 10000
-  });
-  const html = response.data;
-  const $ = cheerio.load(html);
-  
-  const title = $("title").text();
-  const metaDescription = $('meta[name="description"]').attr("content");
-  const h1Count = $("h1").length;
-  
-  return {
-    title: title || "Not Found",
-    metaDescription: metaDescription || "Not Found",
-    h1Count,
-    method: "Cheerio (Static HTML)"
-  };
-}
+const basicExtractor = require("./extractor/basicExtractor");
+const headingExtractor = require("./extractor/headingExtractor");
+const imageExtractor = require("./extractor/imageExtractor");
+const linkExtractor = require("./extractor/linkExtractor");
+const technicalExtractor = require("./extractor/technicalExtractor");
 
-async function scrapeWithPuppeteer(url) {
-  let browser;
-  try {
-    browser = await puppeteer.launch({ headless: "new" });
-    const page = await browser.newPage();
-    await page.goto(url, { waitUntil: "networkidle2", timeout: 30000 });
-    
-    const data = await page.evaluate(() => {
-      const title = document.querySelector("title")?.textContent || "Not Found";
-      const metaDescription = document.querySelector('meta[name="description"]')?.getAttribute("content") || "Not Found";
-      const h1Count = document.querySelectorAll("h1").length;
-      
-      return { title, metaDescription, h1Count };
-    });
-    
-    return {
-      ...data,
-      method: "Puppeteer (JavaScript Rendered)"
-    };
-  } finally {
-    if (browser) await browser.close();
-  }
-}
+const titleAnalyzer = require("./analyzer/titleAnalyzer");
+const metaAnalyzer = require("./analyzer/metaAnalyzer");
+const headingAnalyzer = require("./analyzer/headingAnalyzer");
+const imageAnalyzer = require("./analyzer/imageAnalyzer");
+const linkAnalyzer = require("./analyzer/linkAnalyzer");
+const technicalAnalyzer = require("./analyzer/technicalAnalyzer");
+
+const scoreCalculator = require("./scoreCalculator");
+const recommendationEngine = require("./recommendationEngine");
+const reportGenerator = require("./reportGenerator");
 
 async function scrapeWebsite(url) {
+  // Try fast fetch (axios) first
+  let crawlResult;
   try {
-    // Try Cheerio first (faster)
-    const cheerioResult = await scrapeWithCheerio(url);
-    
-    // If content is empty/missing, fallback to Puppeteer
-    if (cheerioResult.title === "Not Found" || cheerioResult.h1Count === 0) {
-      console.log(`Cheerio got empty results, trying Puppeteer for ${url}`);
-      const puppeteerResult = await scrapeWithPuppeteer(url);
-      return puppeteerResult;
-    }
-    
-    return cheerioResult;
-  } catch (error) {
-    // If Cheerio fails, try Puppeteer
-    console.log(`Cheerio failed: ${error.message}, trying Puppeteer`);
+    crawlResult = await axiosCrawler.fetchHtml(url);
+  } catch (err) {
+    // fallback to puppeteer when axios fails
+    crawlResult = await puppeteerCrawler.fetchHtml(url);
+  }
+
+  // If axios returned minimal content, try puppeteer for rendered JS
+  const html = crawlResult.html || "";
+  if ((!html || html.length < 200) && crawlResult.method !== 'puppeteer') {
     try {
-      return await scrapeWithPuppeteer(url);
-    } catch (puppeteerError) {
-      throw new Error(`Both methods failed: ${puppeteerError.message}`);
+      const pu = await puppeteerCrawler.fetchHtml(url);
+      if (pu.html && pu.html.length > html.length) crawlResult = pu;
+    } catch (_) {
+      // ignore
     }
   }
+
+  const extractors = {};
+  extractors.basic = basicExtractor.extract(html);
+  extractors.heading = headingExtractor.extract(html);
+  extractors.image = imageExtractor.extract(html);
+  extractors.link = linkExtractor.extract(html, crawlResult.finalUrl || url);
+  extractors.technical = await technicalExtractor.extract(crawlResult.finalUrl || url);
+
+  const analyzers = {};
+  analyzers.title = titleAnalyzer.analyze(extractors.basic);
+  analyzers.meta = metaAnalyzer.analyze(extractors.basic);
+  analyzers.heading = headingAnalyzer.analyze(extractors.heading);
+  analyzers.image = imageAnalyzer.analyze(extractors.image);
+  analyzers.link = linkAnalyzer.analyze(extractors.link);
+  analyzers.technical = technicalAnalyzer.analyze(extractors.technical);
+
+  const score = scoreCalculator.calculateScore(analyzers);
+  const recommendations = recommendationEngine.generateRecommendations(analyzers);
+
+  const report = reportGenerator.generateReport({
+    url,
+    crawledWith: crawlResult.method,
+    extractors,
+    analyzers,
+    score,
+    recommendations,
+  });
+
+  return report;
 }
 
 module.exports = scrapeWebsite;
