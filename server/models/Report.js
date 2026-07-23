@@ -1,25 +1,31 @@
-class Report {
-  constructor({ url, crawledWith, extractors, analyzers, score, recommendations, generatedAt }) {
-    this.url = url;
-    this.crawledWith = crawledWith;
-    this.extractors = extractors;
-    this.analyzers = analyzers;
-    this.score = score;
-    this.recommendations = recommendations;
-    this.generatedAt = generatedAt || new Date();
-  }
+const mongoose = require("mongoose");
 
-  toJSON() {
-    return {
-      url: this.url,
-      crawledWith: this.crawledWith,
-      extractors: this.extractors,
-      analyzers: this.analyzers,
-      score: this.score,
-      recommendations: this.recommendations,
-      generatedAt: this.generatedAt,
-    };
+const ReportSchema = new mongoose.Schema(
+  {
+    website: {
+      type: Object,
+      required: true,
+    },
+    analysis: {
+      type: Object,
+      required: true,
+    },
+    summary: {
+      type: Object,
+      required: true,
+    },
+    recommendations: {
+      type: Array,
+      default: [],
+    },
+    generatedAt: {
+      type: Date,
+      default: Date.now,
+    },
+  },
+  {
+    timestamps: true,
   }
-}
+);
 
-module.exports = Report;
+module.exports = mongoose.model("Report", ReportSchema);

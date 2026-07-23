@@ -14,8 +14,9 @@ function extract(html) {
 
   return {
     images,
-    imageCount: images.length,
-    missingAlt,
+    totalImages: images.length,
+    imagesWithAlt: images.length - missingAlt,
+    imagesWithoutAlt: missingAlt,
   };
 }
 
